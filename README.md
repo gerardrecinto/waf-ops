@@ -74,4 +74,6 @@ queries/                    Splunk and CloudWatch Logs Insights
 docs/RUNBOOK.md            on-call steps
 ```
 
+Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md). Good first issues are labelled.
+
 MIT licensed.
