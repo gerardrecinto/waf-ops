@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>waf-ops: AWS WAF as code, with a count to block gate</title><meta name="description" content="Terraform for AWS WAF and Firewall Manager, plus a log tool that gates count to block and writes the change record.">
+<style>
+:root{--bg:#fff;--fg:#14171a;--mut:#5b6670;--line:#dfe4e8;--card:#f6f8fa;--acc:#0a5bd3;--ok:#0f7a3d;--bad:#b3261e;--code:#eef1f4}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1114;--fg:#e8ecef;--mut:#93a0ab;--line:#262c32;--card:#161b20;--acc:#6aa8ff;--ok:#4cc37e;--bad:#ff7b72;--code:#1c2229}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:960px;margin:0 auto;padding:32px 20px 80px}
+h1{font-size:2.2rem;line-height:1.15;margin:0 0 10px}h2{font-size:1.35rem;margin:44px 0 12px;border-top:1px solid var(--line);padding-top:24px}
+p{margin:0 0 12px}.lead{font-size:1.15rem;color:var(--mut);max-width:720px}
+a{color:var(--acc)}code,pre{font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);border-radius:6px}
+code{padding:1px 5px}pre{padding:12px 14px;overflow:auto;margin:0 0 12px}pre code{padding:0;background:none}
+.btns{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}.btn{display:inline-block;padding:9px 16px;border-radius:8px;border:1px solid var(--line);text-decoration:none;font-weight:600;background:var(--card);color:var(--fg)}
+.btn.p{background:var(--acc);border-color:var(--acc);color:#fff}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:8px 0 16px}th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mut);font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin:12px 0}
+.ok{color:var(--ok);font-weight:700}.bad{color:var(--bad);font-weight:700}.mut{color:var(--mut)}
+label{display:inline-block;margin:4px 14px 4px 0;font-size:14px}input[type=number]{width:80px;padding:4px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+button{font:inherit;cursor:pointer;padding:7px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}button:hover{border-color:var(--acc)}
+textarea,select{width:100%;font:13px ui-monospace,Menlo,monospace;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 12px}.chip{padding:3px 9px;border-radius:99px;border:1px solid var(--line);font-size:13px;background:var(--bg)}.chip.q{border-color:var(--ok);color:var(--ok);font-weight:700}
+.small{font-size:13px}footer{margin-top:48px;color:var(--mut);font-size:14px}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+</style></head><body><main>
+
+<h1>waf-ops</h1>
+<p class="lead">AWS WAF as code and as an operation. Terraform for Web ACLs and Firewall Manager, and a log tool that decides when a rule is safe to move from count to block and writes the change record for it.</p>
+<div class="btns"><a class="btn p" href="https://github.com/gerardrecinto/waf-ops">View on GitHub</a><a class="btn" href="#gate">Try the gate</a></div>
+<pre><code>python3 -m wafctl sample /tmp/waf.jsonl
+python3 -m wafctl gate AWSManagedRulesCommonRuleSet /tmp/waf.jsonl</code></pre>
+
+<h2 id="gate">Try the count to block gate</h2>
+<p>This is the report from 8,990 synthetic requests over 14 days. Every rule below is in count mode. Change the thresholds and watch which rules are safe to block. The checks are the same ones <code>wafctl gate</code> runs.</p>
+<div class="card" id="th">
+<label>Min days <input type="number" id="minDays" value="7" min="0" step="1"></label>
+<label>Min requests <input type="number" id="minReq" value="1000" min="0" step="100"></label>
+<label>Max distinct clients <input type="number" id="maxIps" value="10" min="1" step="1"></label>
+<label>Max would-block % <input type="number" id="maxRate" value="5" min="0" step="0.5"></label>
+</div>
+<table id="rules"><thead><tr><th>Rule</th><th>Matches</th><th>Clients</th><th>Top URI</th><th>Gate</th></tr></thead><tbody></tbody></table>
+<p class="small mut">A rule that matches many distinct clients is probably legitimate traffic. Here 40 customers uploading files trip <code>SizeRestrictions_BODY</code>, so the gate fails it and names the URI. A few clients hammering one path look like an attack and pass. The gate is a heuristic: it cannot tell a botnet from a busy endpoint, so broad matches go to a person.</p>
+
+<h2>Change record</h2>
+<p>Pick a managed group. The failing inner rules stay in count and the record carries the evidence.</p>
+<p><select id="grp" aria-label="Managed group"></select></p>
+<pre><code id="cr"></code></pre>
+
+<h2>How it fits together</h2>
+<table>
+<tr><th>Piece</th><th>What it does</th></tr>
+<tr><td><code>modules/web-acl</code></td><td>Web ACL with managed and rate rules, action overrides, scope-down, Bot Control, ATP, ACFP, redacted logging to CloudWatch, Firehose or S3. Each rule has a mode, count or block.</td></tr>
+<tr><td><code>modules/firewall-manager</code></td><td>Organization baseline policy. Report-only until the compliance report is clean. Does not replace application team ACLs by default.</td></tr>
+<tr><td><code>modules/security-services</code></td><td>GuardDuty, Security Hub, Config rules for WAF coverage and logging, Shield Advanced protections.</td></tr>
+<tr><td><code>wafctl</code></td><td>Log summary, count-mode report, gate, promote, rollback, lint, change records. Python standard library only.</td></tr>
+<tr><td><code>rollout.json</code></td><td>The one file Terraform reads and wafctl edits. Moving a rule to block is a pull request with evidence and a change id.</td></tr>
+</table>
+
+<h2>What is verified</h2>
+<p>19 Python tests, plan-only OpenTofu tests against a mocked AWS provider for all three modules, and validation of both examples. CI runs them.</p>
+<p><strong>Not done:</strong> nothing here has been applied to a live AWS account or Organization, the Splunk and CloudWatch queries have not run on real data, and the sample logs on this page are synthetic.</p>
+
+<footer>Source and tests: <a href="https://github.com/gerardrecinto/waf-ops">github.com/gerardrecinto/waf-ops</a>. MIT licensed.</footer>
+</main><script>const REP={"total": 8990, "days": 13.998860115740035, "unique_ips": 331, "rules": {"AWSManagedRulesBotControlRuleSet/CategoryHttpLibrary": {"matches": 100, "would_block": 100, "unique_ips": 8, "top_uri": "/products", "top_uri_share": 1.0}, "AWSManagedRulesCommonRuleSet/SizeRestrictions_BODY": {"matches": 120, "would_block": 120, "unique_ips": 40, "top_uri": "/api/upload", "top_uri_share": 1.0}, "AWSManagedRulesCommonRuleSet/CrossSiteScripting_QUERYARGUMENTS": {"matches": 60, "would_block": 60, "unique_ips": 3, "top_uri": "/search", "top_uri_share": 1.0}, "AWSManagedRulesACFPRuleSet/VolumetricIpHigh": {"matches": 40, "would_block": 40, "unique_ips": 5, "top_uri": "/signup", "top_uri_share": 1.0}, "AWSManagedRulesAmazonIpReputationList/AWSManagedIPReputationList": {"matches": 30, "would_block": 30, "unique_ips": 4, "top_uri": "/", "top_uri_share": 1.0}, "AWSManagedRulesATPRuleSet/VolumetricIpHigh": {"matches": 90, "would_block": 90, "unique_ips": 6, "top_uri": "/login", "top_uri_share": 1.0}}}
+const $=id=>document.getElementById(id);
+function th(){return{minDays:+$('minDays').value,minReq:+$('minReq').value,maxIps:+$('maxIps').value,maxRate:+$('maxRate').value/100}}
+function evalRule(s,t){const r=[];
+ if(REP.days<t.minDays)r.push(`only ${REP.days.toFixed(1)} days of logs, need ${t.minDays}`);
+ if(REP.total<t.minReq)r.push(`only ${REP.total} requests, need ${t.minReq}`);
+ const rate=s.would_block/REP.total;
+ if(s.unique_ips>t.maxIps){let m=`${s.unique_ips} distinct clients matched, over ${t.maxIps}: likely legitimate traffic`;
+  if(s.top_uri_share>=0.5)m+=`; ${Math.round(s.top_uri_share*100)}% on ${s.top_uri}, scope it down or keep this rule in count`;r.push(m)}
+ if(rate>t.maxRate)r.push(`would newly block ${(rate*100).toFixed(2)}% of traffic, over ${(t.maxRate*100).toFixed(2)}%`);
+ return{ok:r.length===0,reasons:r.length?r:[`${s.matches} matches from ${s.unique_ips} clients, concentrated`]}}
+const keys=Object.keys(REP.rules).sort((a,b)=>REP.rules[b].matches-REP.rules[a].matches);
+function results(){const t=th();return keys.map(k=>({k,s:REP.rules[k],e:evalRule(REP.rules[k],t)}))}
+function esc(x){return x.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
+function render(){const rs=results();
+ $('rules').tBodies[0].innerHTML=rs.map(({k,s,e})=>`<tr><td><code>${esc(k)}</code></td><td>${s.matches}</td><td>${s.unique_ips}</td><td>${esc(s.top_uri)} (${Math.round(s.top_uri_share*100)}%)</td><td><span class="${e.ok?'ok':'bad'}">${e.ok?'PASS':'FAIL'}</span><br><span class="small mut">${esc(e.reasons.join('; '))}</span></td></tr>`).join('');
+ record(rs)}
+function record(rs){const g=$('grp').value;if(!g)return;const mine=rs.filter(r=>r.k===g||r.k.startsWith(g+'/'));
+ const keep=mine.filter(r=>!r.e.ok).map(r=>r.k.split('/').slice(1).join('/'));
+ const L=['# CHG0002001: '+g+' count to block','','## What changes','- Rule: '+g,'- Mode: count to block'];
+ if(keep.length)L.push('- Stay in count: '+keep.join(', '));
+ L.push('- Where: rollout.json in git, applied by Terraform to every Web ACL that reads it','','## Evidence from the logs','','| Rule | Result | Why |','|---|---|---|');
+ mine.forEach(r=>L.push(`| ${r.k} | ${r.e.ok?'pass':'fail'} | ${r.e.reasons.join('; ')} |`));
+ L.push('','## Rollback plan','- Trigger: customer-facing 403s traced to '+g+', or origin error rate up more than 2x baseline.','- Action: wafctl rollback rollout.json '+g+' --change <new id>, merge, apply. The rule returns to count.','- Time to restore: one plan and apply, under 10 minutes. Nothing to undo.','','(The CLI record also has implementation steps, validation, and an emergency variant.)');
+ $('cr').textContent=L.join('\n')}
+const groups=[...new Set(keys.map(k=>k.split('/')[0]))].sort();
+$('grp').innerHTML=groups.map(g=>`<option>${g}</option>`).join('');
+$('grp').value='AWSManagedRulesCommonRuleSet';
+document.querySelectorAll('#th input').forEach(i=>i.addEventListener('input',render));
+$('grp').addEventListener('change',render);render();
+</script></body></html>
