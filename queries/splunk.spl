@@ -1,0 +1,42 @@
+# Splunk. Index and sourcetype are examples: WAF logs usually arrive by Firehose as sourcetype aws:waf.
+# Not run against a live Splunk. wafctl implements the same analyses and is tested.
+
+# 1. Top blocking rules
+index=aws_waf sourcetype=aws:waf action=BLOCK
+| eval inner=mvindex('ruleGroupList{}.terminatingRule.ruleId', 0)
+| stats count AS blocks BY terminatingRuleId inner
+| sort - blocks
+
+# 2. Count-mode matches by rule: what would flip on block
+index=aws_waf sourcetype=aws:waf action=ALLOW
+| spath path=ruleGroupList{}.nonTerminatingMatchingRules{}.ruleId output=inner
+| mvexpand inner
+| stats count AS would_block dc(httpRequest.clientIp) AS clients BY inner
+| sort - would_block
+
+# 3. False positive check for one rule
+index=aws_waf sourcetype=aws:waf "SizeRestrictions_BODY"
+| stats count AS matches dc(httpRequest.clientIp) AS clients BY httpRequest.uri
+| sort - matches
+
+# 4. Blocks per hour, for before and after a promotion
+index=aws_waf sourcetype=aws:waf action=BLOCK terminatingRuleId="AWSManagedRulesCommonRuleSet"
+| timechart span=1h count
+
+# 5. Rate-limit hits
+index=aws_waf sourcetype=aws:waf terminatingRuleType=RATE_BASED
+| stats count BY httpRequest.clientIp
+| sort - count
+
+# 6. Bot Control categories and ATP/ACFP labels
+index=aws_waf sourcetype=aws:waf
+| spath path=labels{}.name output=label
+| mvexpand label
+| search label="awswaf:managed:aws:bot-control:*" OR label="awswaf:managed:aws:atp:*" OR label="awswaf:managed:aws:acfp:*"
+| stats count dc(httpRequest.clientIp) AS clients BY label
+| sort - count
+
+# 7. Requests and blocks per account
+index=aws_waf sourcetype=aws:waf
+| rex field=webaclId "arn:aws:wafv2:[^:]+:(?<acct>\d+):"
+| stats count AS requests count(eval(action="BLOCK")) AS blocks BY acct

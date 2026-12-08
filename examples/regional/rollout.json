@@ -1,0 +1,15 @@
+{
+  "web_acl": "edge",
+  "managed_rule_groups": {
+    "AWSManagedRulesAmazonIpReputationList": {"priority": 10, "mode": "count", "since": "2026-12-01"},
+    "AWSManagedRulesCommonRuleSet": {"priority": 20, "mode": "count", "since": "2026-12-01"},
+    "AWSManagedRulesKnownBadInputsRuleSet": {"priority": 30, "mode": "block", "since": "2026-11-10", "change": "CHG0001001"},
+    "AWSManagedRulesSQLiRuleSet": {"priority": 40, "mode": "block", "since": "2026-11-10", "change": "CHG0001001"}
+  },
+  "rate_limits": {
+    "api-rate-limit": {"priority": 5, "limit": 1000, "window_seconds": 300, "mode": "block", "uri_prefix": "/api", "since": "2026-11-10", "change": "CHG0001002"}
+  },
+  "bot_control": {"enabled": true, "priority": 50, "inspection_level": "COMMON", "mode": "count", "since": "2026-12-01"},
+  "atp": {"enabled": true, "priority": 60, "mode": "count", "login_path": "/login", "since": "2026-12-01"},
+  "acfp": {"enabled": true, "priority": 70, "mode": "count", "creation_path": "/api/accounts", "registration_page_path": "/signup", "since": "2026-12-01"}
+}

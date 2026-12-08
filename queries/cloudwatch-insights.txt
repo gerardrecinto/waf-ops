@@ -1,0 +1,46 @@
+# CloudWatch Logs Insights. Select the aws-waf-logs-* log group(s), set the window to 7 days or more.
+# Not run against a live account. wafctl implements the same analyses and is tested.
+
+# 1. Top blocking rules
+fields terminatingRuleId, ruleGroupList.0.terminatingRule.ruleId as inner
+| filter action = "BLOCK"
+| stats count(*) as blocks by terminatingRuleId, inner
+| sort blocks desc
+
+# 2. Count-mode matches by rule (what would flip if the rule moved to block)
+fields @timestamp, ruleGroupList.0.ruleGroupId as grp, ruleGroupList.0.nonTerminatingMatchingRules.0.ruleId as inner
+| filter action = "ALLOW" and ispresent(inner)
+| stats count(*) as would_block, count_distinct(httpRequest.clientIp) as clients by grp, inner
+| sort would_block desc
+
+# 3. False positive check: where does one count-mode rule match?
+fields httpRequest.uri as uri
+| filter ruleGroupList.0.nonTerminatingMatchingRules.0.ruleId = "SizeRestrictions_BODY"
+| stats count(*) as matches, count_distinct(httpRequest.clientIp) as clients by uri
+| sort matches desc
+
+# 4. Top blocked clients and paths
+filter action = "BLOCK"
+| stats count(*) as blocks by httpRequest.clientIp, httpRequest.uri
+| sort blocks desc
+| limit 25
+
+# 5. Rate-limit hits
+filter terminatingRuleType = "RATE_BASED"
+| stats count(*) as hits by httpRequest.clientIp
+| sort hits desc
+
+# 6. Bot Control categories
+filter ispresent(labels.0.name)
+| filter labels.0.name like /bot-control:bot:category/
+| stats count(*) as requests, count_distinct(httpRequest.clientIp) as clients by labels.0.name
+| sort requests desc
+
+# 7. Credential stuffing (ATP) and fake sign-ups (ACFP) by client
+filter labels.0.name like /aws:atp:/ or labels.0.name like /aws:acfp:/
+| stats count(*) as requests by httpRequest.clientIp, httpRequest.uri, labels.0.name
+| sort requests desc
+
+# 8. Traffic per account (one log group per account, or a shared destination)
+parse webaclId /arn:aws:wafv2:[^:]+:(?<acct>\d+):/
+| stats count(*) as requests, sum(action = "BLOCK") as blocks by acct
