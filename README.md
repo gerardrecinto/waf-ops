@@ -21,9 +21,9 @@ Python 3 standard library only. Terraform parts need OpenTofu or Terraform 1.5+.
 
 The gate reads WAF logs and checks each rule in count mode: at least 7 days and 1,000 requests, fewer than 10 distinct clients matching, and under 5% of traffic newly blocked. A rule matching many clients is probably legitimate traffic. The sample data has one: 40 customers uploading files trip `SizeRestrictions_BODY`, so the gate fails it and says which URI to scope down. Thresholds are flags.
 
-## Job requirements to code
+## Skill tree
 
-| Requirement | Where |
+| Skill | Where |
 |---|---|
 | Web ACLs, managed and custom rules, rule groups, rule action overrides, scope-down | `modules/web-acl` |
 | Logging, redaction, log destination (CloudWatch, Firehose to Splunk, S3) | `modules/web-acl` |
